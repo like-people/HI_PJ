@@ -111,6 +111,9 @@ def run(c, args, cfg, store, out):
                     f"지원하지 않는 필드입니다: {field}"
                 )
 
+            if field in mapping.values():
+                raise ValueError(f"중복된 필드 매핑입니다: {field}")
+
             mapping[column] = field
 
         result = feat.import_csv(

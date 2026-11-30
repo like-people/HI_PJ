@@ -127,6 +127,26 @@ class TransferIOCommandTests(unittest.TestCase):
 
         self.assertFalse(changed)
 
+    def test_import_rejects_duplicate_target_fields(self):
+        args = self.parse(
+            "import",
+            "expenses.csv",
+            "--map", "날짜=date",
+            "--map", "금액=date",
+        )
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "중복된 필드 매핑입니다: date",
+        ):
+            run(
+                args.cmd,
+                args,
+                None,
+                object(),
+                lambda message: None,
+            )
+
     def test_backup_calls_backup_all(self):
         args = self.parse("backup", "backup.json")
         store = object()
