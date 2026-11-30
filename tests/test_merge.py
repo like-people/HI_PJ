@@ -291,3 +291,13 @@ class MergeTests(StoreCase):
             "^JSON 백업 파일이 아닙니다$",
         ):
             merge(self.store, path)
+
+    def test_merge_rejects_cp949_file_with_clear_message(self):
+        path = Path(self.path("members_cp949.json"))
+        path.write_bytes("한글 백업 파일".encode("cp949"))
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "^JSON 백업 파일이 아닙니다$",
+        ):
+            merge(self.store, path)

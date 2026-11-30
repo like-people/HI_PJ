@@ -412,12 +412,20 @@ def backup_all(store, path):
             os.remove(temp_path)
 
 
+def _load_json_backup(path):
+    """JSON 백업 파일을 읽고 형식·인코딩 오류를 사용자 메시지로 바꾼다."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError("JSON 백업 파일이 아닙니다") from exc
+
+
 def restore_all(store, path):
     """JSON 백업 파일을 읽어 현재 모임 자료 전체를 메모리에 복원한다.
     실제 자료 파일 저장은 호출 측에서 복원 성공을 확인한 뒤
     Store.save()를 호출해 처리한다."""
-    with open(path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    data = _load_json_backup(path)
 
     if not isinstance(data, dict):
         raise ValueError("백업 파일 형식이 올바르지 않습니다")
@@ -430,11 +438,7 @@ def restore_all(store, path):
 
 def merge(store, other_path, report=None):
     """다른 모임 자료(백업 파일)의 회원·지출을 합친다. 지출 번호는 새로 매긴다. 돌려주는 값: 합친 지출 수"""
-    try:
-        with open(other_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except json.JSONDecodeError as exc:
-        raise ValueError("JSON 백업 파일이 아닙니다") from exc
+    data = _load_json_backup(other_path)
 
     if not isinstance(data, dict):
         raise ValueError("병합 파일 형식이 올바르지 않습니다")

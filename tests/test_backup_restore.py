@@ -53,6 +53,25 @@ class BackupRestoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore_all(store, path)
 
+    def test_restore_all_rejects_invalid_json_with_clear_message(self):
+        store = Store(self.root / "data.json")
+        path = self.root / "invalid.json"
+        path.write_text("not json", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "^JSON 백업 파일이 아닙니다$"):
+            restore_all(store, path)
+
+    def test_restore_all_rejects_cp949_file_with_clear_message(self):
+        store = Store(self.root / "data.json")
+        path = self.root / "cp949.json"
+        content = "한글 백업 파일".encode("cp949")
+        with self.assertRaises(UnicodeDecodeError):
+            content.decode("utf-8")
+        path.write_bytes(content)
+
+        with self.assertRaisesRegex(ValueError, "^JSON 백업 파일이 아닙니다$"):
+            restore_all(store, path)
+
 
 if __name__ == "__main__":
     unittest.main()
