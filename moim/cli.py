@@ -6,10 +6,12 @@
 """
 
 import argparse
+import logging
 import pathlib
 
 from .commands import budget, categorize, expenses, members, report, settle, transfer_io
 from .common import config as cfgmod
+from .common.log import get_logger
 from .common.store import Store
 
 COMMANDS = [members, expenses, categorize, report, settle, budget, transfer_io]
@@ -37,8 +39,33 @@ def run(args, cfg, store, out=print):
             return mod.run(getattr(args, "cmd", None), args, cfg, store, out)
     raise ValueError(f"모르는 명령입니다: {args.group}")
 
+
+def _command_name(args):
+    """로그에 남길 명령 이름. 예: 'exp add'"""
+    return " ".join(part for part in (args.group, getattr(args, "cmd", None)) if part)
+
+
+def _open_logger(log_dir):
+    """설정의 log_dir 로 날짜별 로거를 연다(규격 7절 로그). 로그를 열 수 없어도 명령은 그대로 실행한다."""
+    try:
+        return get_logger(log_dir)
+    except OSError:
+        return None
+
+
+def _close_logger(logger):
+    """이번 실행에서 연 로그 파일을 닫는다. 열어 둔 채 두면 Windows 에서 로그 폴더를 지우거나 옮길 수 없다."""
+    if logger is None:
+        return
+    for handler in logger.handlers[:]:
+        if isinstance(handler, logging.FileHandler):
+            logger.removeHandler(handler)
+            handler.close()
+
+
 def main(argv=None, out=print):
     args = build_parser().parse_args(argv)
+    logger = None
     try:
         if args.group == "init":
             # 설정 파일만 만든다. 자료 파일은 처음 저장할 때 Store.save() 가 만든다.
@@ -50,11 +77,19 @@ def main(argv=None, out=print):
             out(f"설정 파일을 만들었습니다: {args.config}")
             return 0
         cfg = cfgmod.load(args.config)
+        # 규격 7절 로그: 설정의 log_dir(설정 파일 폴더 기준)에 "명령 완료" 또는 "명령 오류: 이유"를 남긴다.
+        logger = _open_logger(cfg.get("log_dir"))
         store = Store(cfg["data"]).load()
         if run(args, cfg, store, out):
             store.save()
-    except (ValueError, FileNotFoundError, FileExistsError) as exc: 
+        if logger is not None:
+            logger.info(f"{_command_name(args)} 완료")
+    except (ValueError, FileNotFoundError, FileExistsError) as exc:
         reason = " ".join(str(exc).splitlines())
         out(f"오류: {reason}")
+        if logger is not None:
+            logger.error(f"{_command_name(args)} 오류: {reason}")
         return 1
+    finally:
+        _close_logger(logger)
     return 0
