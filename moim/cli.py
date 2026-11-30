@@ -6,6 +6,7 @@
 """
 
 import argparse
+import os
 import pathlib
 
 from .commands import budget, categorize, expenses, members, report, settle, transfer_io
@@ -37,6 +38,27 @@ def run(args, cfg, store, out=print):
             return mod.run(getattr(args, "cmd", None), args, cfg, store, out)
     raise ValueError(f"모르는 명령입니다: {args.group}")
 
+
+def load_store(cfg, out=print):
+    """자료 파일을 읽는다. 깨졌으면 최근 정상 백업으로 복구하고 안내한다(규약 7절, Store.recover).
+
+    백업 폴더는 설정의 backup_dir(설정 파일 폴더 기준, 규격 8절)을 쓴다.
+    정상 백업이 없으면 깨진 파일은 그대로 두고 ValueError 로 이유를 알린다.
+    """
+    store = Store(cfg["data"], cfg.get("backup_dir"))
+    try:
+        return store.load()
+    except ValueError as exc:   # JSON 이 아니거나(JSONDecodeError) 자료 구조가 맞지 않음
+        reason = " ".join(str(exc).splitlines())
+        try:
+            store.recover()
+        except ValueError:
+            raise ValueError(f"자료 파일이 깨졌고 복구할 수 있는 정상 백업이 없습니다: {cfg['data']} ({reason})") from None
+        out(f"안내: 자료 파일이 깨져 최근 정상 백업으로 복구했습니다: {store.recovered_from}")
+        out(f"안내: 깨진 파일은 {os.path.basename(cfg['data'])}.broken-… 으로 옆에 보관했습니다")
+        return store
+
+
 def main(argv=None, out=print):
     args = build_parser().parse_args(argv)
     try:
@@ -50,7 +72,7 @@ def main(argv=None, out=print):
             out(f"설정 파일을 만들었습니다: {args.config}")
             return 0
         cfg = cfgmod.load(args.config)
-        store = Store(cfg["data"]).load()
+        store = load_store(cfg, out)
         if run(args, cfg, store, out):
             store.save()
     except (ValueError, FileNotFoundError, FileExistsError) as exc: 
