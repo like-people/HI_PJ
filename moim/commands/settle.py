@@ -5,13 +5,16 @@ run 은 자료를 바꿨으면 True 를 돌려준다(통합 실행 틀이 그때
 인자 해석은 common/cliutil.py 의 _members(참여자), _weights(비율), _period(기간)를 쓴다.
 """
 
-from ..common.cliutil import _period
+from ..common import dates
+from ..common.cliutil import _members, _period
+from ..common.queries import expense_shares
 from ..common.textfmt import table
 from ..features import settle as feat
 
 GROUP = 'settle'
 
 BALANCE_HEADERS = ["이름", "낸 돈", "부담", "보낸 송금", "받은 송금", "잔액"]
+RECURRING_HEADERS = ["번호", "매월", "낸 사람", "금액", "참여자", "메모", "시작 달", "마지막으로 만든 달"]
 STATEMENT_HEADERS = ["날짜", "번호", "메모", "지출 금액", "내 부담"]
 
 
@@ -19,6 +22,9 @@ def add_parser(sub, period_args):
     grp = sub.add_parser(GROUP, help="정산").add_subparsers(dest="cmd")
 
     s = grp.add_parser("balance", help="사람마다 낸 돈·부담·송금·잔액과 잔액 합계")
+    period_args(s)
+
+    s = grp.add_parser("transfers", help="송금 횟수를 줄인 '누가 누구에게 얼마' 목록(이미 보낸 송금은 뺀 나머지)")
     period_args(s)
 
     s = grp.add_parser("lock", help="정산 확정(이 기간의 지출은 더 이상 추가·수정·삭제할 수 없음)")
@@ -32,15 +38,40 @@ def add_parser(sub, period_args):
     s.add_argument("--to", required=True, help="받은 사람")
     s.add_argument("--amount", required=True, help="송금액")
 
+    s = grp.add_parser("add-recurring", help="반복 지출 등록(매월 같은 날, 그달에 없는 날은 말일)")
+    s.add_argument("--day", type=int, required=True, help="매월 며칠(1~31)")
+    s.add_argument("--payer", required=True, help="낸 사람")
+    s.add_argument("--amount", required=True, help="금액")
+    s.add_argument("--members", required=True, help="참여자(김민수;이서연)")
+    s.add_argument("--memo", default="", help="메모")
+    s.add_argument("--start-month", required=True, help="처음 만들 달(YYYY-MM)")
+
+    s = grp.add_parser("run-recurring", help="반복 지출 생성(아직 만들지 않은 달만)")
+    s.add_argument("--until", help="이 날짜까지 만듦(YYYY-MM-DD, 없으면 오늘)")
+
+    grp.add_parser("recurring", help="반복 지출 목록")
+
+    s = grp.add_parser("exclude", help="특정 지출에서 특정 사람 빼기(남은 사람이 나눔, 수정 이력에 남음)")
+    s.add_argument("eid", type=int, help="지출 번호")
+    s.add_argument("--member", required=True, help="뺄 사람")
+
     s = grp.add_parser("statement", help="정산 내역서(사람마다 어떤 지출에 얼마를 부담했는지)")
     period_args(s)
     s.add_argument("--member", help="이 사람만(없으면 부담이 있는 사람 모두, 명부 순서)")
     return grp
 
 
+def _settle_period(args):
+    """_period 와 같고, 시작일이 끝일보다 늦으면 오류(lock_period·report period·io 와 같이 거부)."""
+    start, end = _period(args)
+    if start > end:
+        raise ValueError(f"시작일이 끝일보다 늦습니다: {start} ~ {end}")
+    return start, end
+
+
 def run(c, args, cfg, store, out):
     if c == "balance":
-        start, end = _period(args)
+        start, end = _settle_period(args)
         rows = feat.balances(store, start, end)
         if not rows:
             out("정산할 지출이 없습니다")
@@ -54,8 +85,23 @@ def run(c, args, cfg, store, out):
             out("경고: 잔액 합계가 0이 아닙니다. 자료를 확인하십시오")
         return False
 
+    if c == "transfers":
+        start, end = _settle_period(args)
+        rows = feat.balances(store, start, end)
+        # 잔액은 이미 기록한 송금을 반영하므로 목록은 아직 보내야 할 나머지다.
+        transfers = feat.minimal_transfers(rows)
+        # 출력 형식은 구현순서 문서 8절 "정산 결과와 송금 목록" 화면과 같다: 보낼 사람 -> 받을 사람 금액원
+        if not transfers:
+            out("보낼 송금이 없습니다")
+        for frm, to, amount in transfers:
+            out(f"{frm} -> {to} {amount:,}원")
+        total = feat.balance_sum(rows)
+        if total != 0:
+            out(f"경고: 잔액 합계가 0이 아닙니다({total:,}). 자료를 확인하십시오")
+        return False
+
     if c == "lock":
-        start, end = _period(args)
+        start, end = _settle_period(args)
         before = len(store.data["locks"])
         lock = feat.lock_period(store, start, end)
         if len(store.data["locks"]) == before:
@@ -78,8 +124,47 @@ def run(c, args, cfg, store, out):
         out(f"송금을 기록했습니다: {t['date']} {t['from']} → {t['to']} {t['amount']:,}원")
         return True
 
+    if c == "add-recurring":
+        rec = feat.add_recurring(store, args.day, args.payer, args.amount, _members(args.members),
+                                 args.memo, args.start_month)
+        out(f"반복 지출을 등록했습니다: {rec['id']}번 매월 {rec['day']}일 {rec['payer']} {rec['amount']:,}원 "
+            f"({rec['start_month']}부터)")
+        return True
+
+    if c == "run-recurring":
+        until = args.until or dates.today()
+        before = [r.get("last_month") for r in store.data["recurring"]]
+        created, skipped = feat.run_recurring_report(store, until)
+        for e in created:
+            out(f"지출을 만들었습니다: {e['id']}번 {e['date']} {e['payer']} {e['amount']:,}원 {e.get('memo', '')}".rstrip())
+        # 규격 4-4 7번: 만들 수 없어 건너뛴 달은 이유와 함께 알린다.
+        for rid, day, reason in skipped:
+            out(f"건너뜀: 반복 {rid}번 {day} ({reason})")
+        if not created and not skipped:
+            out(f"{dates.fmt(until)}까지 새로 만들 반복 지출이 없습니다")
+        # 건너뛴 달도 last_month 가 넘어가므로, 바뀐 것이 있으면 저장한다.
+        return before != [r.get("last_month") for r in store.data["recurring"]]
+
+    if c == "recurring":
+        recs = store.data.get("recurring", [])
+        if not recs:
+            out("등록한 반복 지출이 없습니다")
+        else:
+            body = [[r["id"], f"{r['day']}일", r["payer"], r["amount"], ";".join(r["members"]), r.get("memo", ""),
+                     r["start_month"], r.get("last_month") or "-"] for r in recs]
+            out(table(RECURRING_HEADERS, body, numeric={3}))
+        return False
+
+    if c == "exclude":
+        # 이력은 exclude_member 가 "exclude" 로 남긴다(규격 4-4 2번). exp history 에 "참여자 빼기"로 보인다.
+        e = feat.exclude_member(store, args.eid, args.member)
+        out(f"{e['id']}번 지출에서 뺐습니다: {args.member}")
+        shares = expense_shares(e)
+        out("부담: " + " · ".join(f"{name} {won:,}원" for name, won in shares.items()))
+        return True
+
     if c == "statement":
-        start, end = _period(args)
+        start, end = _settle_period(args)
         if args.member:
             names = [args.member]
         else:
