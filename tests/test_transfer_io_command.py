@@ -307,6 +307,7 @@ class RoundtripIntegrationTests(StoreCase):
         self.assertEqual(different, [])
 
 
+class MergeIntegrationTests(StoreCase):
     def test_merge_command_with_real_backup_file(self):
         kim = NAMES[0]
         backup_path = self.path("other_backup.json")
