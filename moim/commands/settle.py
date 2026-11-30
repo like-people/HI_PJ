@@ -15,6 +15,7 @@ GROUP = 'settle'
 
 BALANCE_HEADERS = ["이름", "낸 돈", "부담", "보낸 송금", "받은 송금", "잔액"]
 RECURRING_HEADERS = ["번호", "매월", "낸 사람", "금액", "참여자", "메모", "시작 달", "마지막으로 만든 달"]
+STATEMENT_HEADERS = ["날짜", "번호", "메모", "지출 금액", "내 부담"]
 
 
 def add_parser(sub, period_args):
@@ -53,6 +54,10 @@ def add_parser(sub, period_args):
     s = grp.add_parser("exclude", help="특정 지출에서 특정 사람 빼기(남은 사람이 나눔, 수정 이력에 남음)")
     s.add_argument("eid", type=int, help="지출 번호")
     s.add_argument("--member", required=True, help="뺄 사람")
+
+    s = grp.add_parser("statement", help="정산 내역서(사람마다 어떤 지출에 얼마를 부담했는지)")
+    period_args(s)
+    s.add_argument("--member", help="이 사람만(없으면 부담이 있는 사람 모두, 명부 순서)")
     return grp
 
 
@@ -157,6 +162,27 @@ def run(c, args, cfg, store, out):
         shares = expense_shares(e)
         out("부담: " + " · ".join(f"{name} {won:,}원" for name, won in shares.items()))
         return True
+
+    if c == "statement":
+        start, end = _settle_period(args)
+        if args.member:
+            names = [args.member]
+        else:
+            names = [name for name, r in feat.balances(store, start, end).items() if r["owed"]]
+        if not names:
+            out("정산할 지출이 없습니다")
+        for i, name in enumerate(names):
+            rows = feat.statement(store, start, end, name)
+            if i:
+                out("")
+            if not rows:
+                out(f"{name}: 부담한 지출이 없습니다")
+                continue
+            # 합계 줄의 내 부담은 balance 의 부담과 같다(둘 다 expense_shares 로 계산).
+            out(name)
+            out(table(STATEMENT_HEADERS, [list(r) for r in rows],
+                      total=["합계", "", "", "", sum(r[4] for r in rows)], numeric={3, 4}))
+        return False
 
     out(f"아직 만들지 않은 명령입니다: {GROUP} {c or ''}".rstrip())
     return False
