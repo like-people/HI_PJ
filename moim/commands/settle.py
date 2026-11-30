@@ -61,7 +61,7 @@ def run(c, args, cfg, store, out):
         return False
 
     if c == "transfers":
-        start, end = _period(args)
+        start, end = _settle_period(args)
         rows = feat.balances(store, start, end)
         # 잔액은 이미 기록한 송금을 반영하므로 목록은 아직 보내야 할 나머지다.
         transfers = feat.minimal_transfers(rows)
