@@ -5,6 +5,8 @@ run 은 자료를 바꿨으면 True 를 돌려준다(통합 실행 틀이 그때
 인자 해석은 common/cliutil.py 의 _members(참여자), _weights(비율), _period(기간)를 쓴다.
 """
 
+from types import SimpleNamespace
+
 from ..common import dates
 from ..common.cliutil import _members, _period
 from ..common.queries import expense_shares
@@ -16,6 +18,7 @@ GROUP = 'settle'
 BALANCE_HEADERS = ["이름", "낸 돈", "부담", "보낸 송금", "받은 송금", "잔액"]
 RECURRING_HEADERS = ["번호", "매월", "낸 사람", "금액", "참여자", "메모", "시작 달", "마지막으로 만든 달"]
 STATEMENT_HEADERS = ["날짜", "번호", "메모", "지출 금액", "내 부담"]
+COMPARE_HEADERS = ["이름", "이전 잔액", "지금 잔액", "차이"]
 
 
 def add_parser(sub, period_args):
@@ -58,6 +61,12 @@ def add_parser(sub, period_args):
     s = grp.add_parser("statement", help="정산 내역서(사람마다 어떤 지출에 얼마를 부담했는지)")
     period_args(s)
     s.add_argument("--member", help="이 사람만(없으면 부담이 있는 사람 모두, 명부 순서)")
+
+    s = grp.add_parser("compare", help="정산 결과를 이전 정산과 비교(사람마다 이전 잔액·지금 잔액·차이)")
+    period_args(s)
+    s.add_argument("--prev-month", help="이전 정산 달(YYYY-MM)")
+    s.add_argument("--prev-start", help="이전 정산 시작일(YYYY-MM-DD)")
+    s.add_argument("--prev-end", help="이전 정산 끝일(YYYY-MM-DD)")
     return grp
 
 
@@ -182,6 +191,24 @@ def run(c, args, cfg, store, out):
             out(name)
             out(table(STATEMENT_HEADERS, [list(r) for r in rows],
                       total=["합계", "", "", "", sum(r[4] for r in rows)], numeric={3, 4}))
+        return False
+
+    if c == "compare":
+        start, end = _settle_period(args)
+        if not (args.prev_month or (args.prev_start and args.prev_end)):
+            raise ValueError("이전 기간을 지정하십시오(--prev-month YYYY-MM 또는 --prev-start, --prev-end)")
+        # 이전 기간도 지금 기간과 같은 규칙(_settle_period)으로 해석한다.
+        prev = SimpleNamespace(month=args.prev_month, start=args.prev_start, end=args.prev_end)
+        prev_start, prev_end = _settle_period(prev)
+        result = feat.compare(feat.balances(store, prev_start, prev_end), feat.balances(store, start, end))
+        out(f"이전: {prev_start} ~ {prev_end} / 지금: {start} ~ {end}")
+        if not result:
+            out("비교할 정산이 없습니다")
+            return False
+        # 순서·차이 방향은 규격 4-4 4번(지금 명부 순서 → 이전에만 있는 사람, 차이 = 지금 - 이전). 차이 합도 0이다.
+        body = [[name, before, now, diff] for name, (before, now, diff) in result.items()]
+        total = ["합계"] + [sum(r[i] for r in body) for i in (1, 2, 3)]
+        out(table(COMPARE_HEADERS, body, total=total, numeric={1, 2, 3}))
         return False
 
     out(f"아직 만들지 않은 명령입니다: {GROUP} {c or ''}".rstrip())
