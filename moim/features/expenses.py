@@ -109,13 +109,19 @@ def add_expense(store, date, payer, amount, members, memo="", weights=None, cate
     expense = ledger.insert(
         store, date, payer, amount, members, memo=memo, weights=weights, category=category,
     )
-    same = ledger.duplicates(store, expense["date"], expense["payer"], expense["amount"],
-                             exclude_id=expense["id"])
-    warnings = []
-    if same:
-        ids = ", ".join(f"{eid}번" for eid in same)
-        warnings.append(f"같은 날짜·낸 사람·금액의 지출이 이미 있습니다(중복 의심): {ids}")
-    return expense, warnings
+    return expense, duplicate_warnings(store, expense)
+
+
+def duplicate_warnings(store, expense):
+    """이미 넣은 지출의 중복 의심 경고(규격 1-3 4번). 돌려주는 값: 경고 문구 목록(없으면 []).
+    그 지출보다 먼저 들어간(번호가 작은) 지출만 본다. add_expense 와 exp import-lines 가 같은 기준으로 쓴다."""
+    same = [eid for eid in ledger.duplicates(store, expense["date"], expense["payer"], expense["amount"],
+                                             exclude_id=expense["id"])
+            if eid < expense["id"]]
+    if not same:
+        return []
+    ids = ", ".join(f"{eid}번" for eid in same)
+    return [f"같은 날짜·낸 사람·금액의 지출이 이미 있습니다(중복 의심): {ids}"]
 
 
 def list_expenses(store, order="id", include_deleted=False):
