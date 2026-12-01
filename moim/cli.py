@@ -6,6 +6,7 @@
 """
 
 import argparse
+import json
 import os
 import pathlib
 
@@ -76,6 +77,37 @@ def _init_log_dir(config_path):
         return os.path.join(base, cfgmod.DEFAULT["log_dir"])
 
 
+def load_store(cfg, out=print):
+    """자료 파일을 읽는다. 깨졌으면 최근 정상 백업으로 복구하고 안내한다(규약 7절, Store.recover).
+
+    백업 폴더는 설정의 backup_dir(설정 파일 폴더 기준, 규격 8절)을 쓴다.
+    정상 백업이 없으면 깨진 파일은 그대로 두고 ValueError 로 이유를 알린다.
+    """
+    store = Store(cfg["data"], cfg.get("backup_dir"))
+    try:
+        return store.load()
+    except ValueError as exc:   # JSON 이 아니거나(JSONDecodeError) 자료 구조가 맞지 않음
+        reason = _broken_reason(exc)
+        try:
+            store.recover()
+        except ValueError:
+            raise ValueError(f"자료 파일이 깨졌고 복구할 수 있는 정상 백업이 없습니다: {cfg['data']} ({reason})") from None
+        out(f"안내: 자료 파일이 깨져 최근 정상 백업으로 복구했습니다: {store.recovered_from}")
+        # 백업은 Store.save 가 저장 직전 자료를 남긴 것이라, 마지막 저장 한 번의 변경은 들어 있지 않을 수 있다.
+        out("안내: 복구한 자료는 마지막 정상 백업 시점 기준이라, 그 뒤 마지막으로 저장한 변경은 빠졌을 수 있습니다")
+        out(f"안내: 깨진 파일은 {os.path.basename(cfg['data'])}.broken-… 으로 옆에 보관했으니 빠진 내용은 거기서 확인하십시오")
+        return store
+
+
+def _broken_reason(exc):
+    """자료 파일이 깨진 이유를 한 줄로. JSON 해석 오류는 내부 영어 문구 대신 한국어로 알린다."""
+    if isinstance(exc, json.JSONDecodeError):
+        return f"JSON 형식이 아닙니다: {exc.lineno}번째 줄"
+    if isinstance(exc, UnicodeDecodeError):
+        return "UTF-8 로 읽을 수 없습니다"
+    return " ".join(str(exc).splitlines())
+
+
 def main(argv=None, out=print):
     args = build_parser().parse_args(argv)
     name = _command_name(args)
@@ -94,7 +126,7 @@ def main(argv=None, out=print):
             cfg = cfgmod.load(args.config)
             # 규격 7절 로그: 설정의 log_dir(설정 파일 폴더 기준)에 "명령 완료" 또는 "명령 오류: 이유"를 남긴다.
             logger = _open_logger(cfg.get("log_dir"))
-            store = Store(cfg["data"]).load()
+            store = load_store(cfg, out)
             if run(args, cfg, store, out):
                 store.save()
         if logger is not None:
