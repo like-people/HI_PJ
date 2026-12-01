@@ -37,6 +37,7 @@ def add_parser(sub, period_args):
 
     listing = grp.add_parser("list", help="지출 목록")
     listing.add_argument("--order", choices=("id", "date"), default="id", help="정렬 기준")
+    listing.add_argument("--all", action="store_true", help="삭제한 지출도 함께 보기(상태 열에 '삭제')")
 
     hist = grp.add_parser("history", help="수정·삭제 이력")
     hist.add_argument("eid", type=int, nargs="?", help="지출 번호(없으면 전체)")
@@ -108,15 +109,19 @@ def run(c, args, cfg, store, out):
         return bool(added)
 
     if c == "list":
-        entries = expenses.list_expenses(store, order=args.order)
+        # 규약 6-1: 삭제한 지출은 목록에서 따로 요청할 때(--all)만 보인다.
+        entries = expenses.list_expenses(store, order=args.order, include_deleted=args.all)
         if entries:
+            headers = ("번호", "날짜", "낸 사람", "금액(원)", "분류", "참여자", "메모")
             rows = [
                 (e["id"], e["date"], e["payer"], e["amount"], category_of(e),
                  ";".join(e["members"]), e.get("memo", ""))
                 for e in entries
             ]
-            out(table(("번호", "날짜", "낸 사람", "금액(원)", "분류", "참여자", "메모"),
-                      rows, numeric={3}))
+            if args.all:
+                headers += ("상태",)
+                rows = [row + ("삭제" if e.get("deleted") else "",) for row, e in zip(rows, entries)]
+            out(table(headers, rows, numeric={3}))
         else:
             out("등록된 지출이 없습니다.")
         return False
