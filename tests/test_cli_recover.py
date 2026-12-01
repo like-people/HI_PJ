@@ -40,8 +40,13 @@ class CLIRecoverTests(unittest.TestCase):
         self.assertEqual(self.moim("member", "list"), 0)
         latest = sorted(glob.glob(os.path.join(self.dir, "backup", "data.json-*.json")))[-1]
         self.assertEqual(self.output[0], f"안내: 자료 파일이 깨져 최근 정상 백업으로 복구했습니다: {latest}")
-        self.assertIn("data.json.broken-", self.output[1])
-        self.assertIn("김민수", self.output[2])
+        # 마지막 저장 한 번(이서연 추가)은 백업에 없으므로 빠질 수 있다고 알린다
+        self.assertEqual(self.output[1], "안내: 복구한 자료는 마지막 정상 백업 시점 기준이라, "
+                                         "그 뒤 마지막으로 저장한 변경은 빠졌을 수 있습니다")
+        self.assertIn("data.json.broken-", self.output[2])
+        self.assertIn("빠진 내용은 거기서 확인하십시오", self.output[2])
+        self.assertIn("김민수", self.output[3])
+        self.assertNotIn("이서연", self.output[3])
         # 복구한 자료가 자료 파일에 들어가고, 깨진 원본은 옆에 보관된다
         self.assertEqual(self.members(), ["김민수"])
         broken = glob.glob(os.path.join(self.dir, "data.json.broken-*"))
@@ -61,8 +66,10 @@ class CLIRecoverTests(unittest.TestCase):
         self.break_data()
         self.assertEqual(self.moim("member", "list"), 1)
         self.assertEqual(len(self.output), 1)
-        self.assertTrue(self.output[0].startswith(
-            f"오류: 자료 파일이 깨졌고 복구할 수 있는 정상 백업이 없습니다: {self.data} ("))
+        # 이유는 JSON 내부 영어 문구 대신 한국어 한 줄
+        self.assertEqual(self.output[0],
+                         f"오류: 자료 파일이 깨졌고 복구할 수 있는 정상 백업이 없습니다: {self.data} "
+                         "(JSON 형식이 아닙니다: 1번째 줄)")
         with open(self.data, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{ 깨진 자료")
 

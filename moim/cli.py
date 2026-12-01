@@ -6,6 +6,7 @@
 """
 
 import argparse
+import json
 import os
 import pathlib
 
@@ -49,14 +50,25 @@ def load_store(cfg, out=print):
     try:
         return store.load()
     except ValueError as exc:   # JSON 이 아니거나(JSONDecodeError) 자료 구조가 맞지 않음
-        reason = " ".join(str(exc).splitlines())
+        reason = _broken_reason(exc)
         try:
             store.recover()
         except ValueError:
             raise ValueError(f"자료 파일이 깨졌고 복구할 수 있는 정상 백업이 없습니다: {cfg['data']} ({reason})") from None
         out(f"안내: 자료 파일이 깨져 최근 정상 백업으로 복구했습니다: {store.recovered_from}")
-        out(f"안내: 깨진 파일은 {os.path.basename(cfg['data'])}.broken-… 으로 옆에 보관했습니다")
+        # 백업은 Store.save 가 저장 직전 자료를 남긴 것이라, 마지막 저장 한 번의 변경은 들어 있지 않을 수 있다.
+        out("안내: 복구한 자료는 마지막 정상 백업 시점 기준이라, 그 뒤 마지막으로 저장한 변경은 빠졌을 수 있습니다")
+        out(f"안내: 깨진 파일은 {os.path.basename(cfg['data'])}.broken-… 으로 옆에 보관했으니 빠진 내용은 거기서 확인하십시오")
         return store
+
+
+def _broken_reason(exc):
+    """자료 파일이 깨진 이유를 한 줄로. JSON 해석 오류는 내부 영어 문구 대신 한국어로 알린다."""
+    if isinstance(exc, json.JSONDecodeError):
+        return f"JSON 형식이 아닙니다: {exc.lineno}번째 줄"
+    if isinstance(exc, UnicodeDecodeError):
+        return "UTF-8 로 읽을 수 없습니다"
+    return " ".join(str(exc).splitlines())
 
 
 def main(argv=None, out=print):
