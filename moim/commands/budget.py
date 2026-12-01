@@ -43,6 +43,9 @@ def add_parser(sub, period_args):
     s.add_argument("path", help="은행 거래내역 CSV 파일 경로")
     s.add_argument("--treasurer", help="출금 기록 총무 이름 (기본: 설정의 treasurer)")
 
+    s = grp.add_parser("suggest", help="다음 달 예산 제안")
+    s.add_argument("--month", help="기준 월 YYYY-MM (기본: 이번 달)")
+
     return grp
 
 
@@ -155,5 +158,11 @@ def run(c, args, cfg, store, out):
             out(f"오류 {line}줄: {reason}")
         return bool(res["expenses"] or res["payments"])
 
-    out("사용법: moim budget status|category|forecast|pay|balance|unpaid|table|import-bank")
+    if c == "suggest":
+        month = _month_of(args)
+        amount = feat.suggest_budget(store, month)
+        out(f"{month} 기준 다음 달 제안 예산(최근 3개월 평균 올림): {money.fmt(amount)}원")
+        return False
+
+    out("사용법: moim budget status|category|forecast|pay|balance|unpaid|table|import-bank|suggest")
     return False
