@@ -413,12 +413,16 @@ def backup_all(store, path):
 
 
 def _load_json_backup(path):
-    """JSON 백업 파일을 읽고 형식·인코딩 오류를 사용자 메시지로 바꾼다."""
+    """JSON 백업 파일을 읽고 형식·인코딩·접근 오류를 사용자 메시지로 바꾼다."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise ValueError("JSON 백업 파일이 아닙니다") from exc
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ValueError("JSON 백업 파일을 읽을 수 없습니다") from exc
 
 
 def restore_all(store, path):

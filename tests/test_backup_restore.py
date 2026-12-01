@@ -72,6 +72,33 @@ class BackupRestoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^JSON 백업 파일이 아닙니다$"):
             restore_all(store, path)
 
+    def test_restore_all_accepts_utf8_bom_backup(self):
+        source = Store(self.root / "source.json")
+        backup_path = self.root / "bom_backup.json"
+
+        backup_all(source, backup_path)
+        expected = json.loads(json.dumps(source.data))
+
+        backup_path.write_bytes(
+            b"\xef\xbb\xbf" + backup_path.read_bytes()
+        )
+
+        target = Store(self.root / "target.json")
+        restore_all(target, backup_path)
+
+        self.assertEqual(target.data, expected)
+
+    def test_restore_all_rejects_directory_path_with_clear_message(self):
+        store = Store(self.root / "data.json")
+        path = self.root / "folder"
+        path.mkdir()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "^JSON 백업 파일을 읽을 수 없습니다$",
+        ):
+            restore_all(store, path)
+
 
 if __name__ == "__main__":
     unittest.main()

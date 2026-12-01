@@ -1,5 +1,6 @@
 import json
 import tempfile
+import unittest
 from pathlib import Path
 
 from helpers import StoreCase, NAMES
@@ -301,3 +302,40 @@ class MergeTests(StoreCase):
             "^JSON 백업 파일이 아닙니다$",
         ):
             merge(self.store, path)
+
+    def test_merge_accepts_utf8_bom_backup(self):
+        backup = self.create_backup({
+            "members": [
+                {
+                    "name": "BOM회원",
+                    "joined": "2026-11-01",
+                    "left": None,
+                },
+            ],
+            "expenses": [],
+        })
+
+        backup.write_bytes(
+            b"\xef\xbb\xbf" + backup.read_bytes()
+        )
+
+        merge(self.store, backup)
+
+        self.assertIn(
+            "BOM회원",
+            [member["name"] for member in self.store.data["members"]],
+        )
+
+    def test_merge_rejects_directory_path_with_clear_message(self):
+        path = Path(self.path("folder"))
+        path.mkdir()
+
+        with self.assertRaisesRegex(
+            ValueError,
+            "^JSON 백업 파일을 읽을 수 없습니다$",
+        ):
+            merge(self.store, path)
+
+
+if __name__ == "__main__":
+    unittest.main()
