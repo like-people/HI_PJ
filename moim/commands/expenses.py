@@ -106,6 +106,10 @@ def run(c, args, cfg, store, out):
         out(f"추가 {len(added)}건, 오류 {len(errors)}줄")
         for no, message in errors:
             out(f"{no}번째 줄: {message}")
+        # add_from_file 의 돌려주는 값(스켈레톤)은 그대로 두고, 추가한 지출마다 exp add 와 같은 기준으로 경고한다.
+        for eid in added:
+            for warning in expenses.duplicate_warnings(store, store.get_expense(eid)):
+                out(f"경고: {eid}번 — {warning}")
         return bool(added)
 
     if c == "list":
