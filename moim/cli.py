@@ -6,7 +6,7 @@
 """
 
 import argparse
-import logging
+import os
 import pathlib
 
 from .commands import budget, categorize, expenses, members, report, settle, transfer_io
@@ -54,20 +54,35 @@ def _open_logger(log_dir):
 
 
 def _close_logger(logger):
-    """이번 실행에서 연 로그 파일을 닫는다. 열어 둔 채 두면 Windows 에서 로그 폴더를 지우거나 옮길 수 없다."""
+    """이번 실행에서 연 로그 파일을 닫는다. 열어 둔 채 두면 Windows 에서 로그 폴더를 지우거나 옮길 수 없다.
+    get_logger 가 붙인 파일 핸들러(_moim_file_handler 표시)만 닫고 다른 핸들러는 건드리지 않는다."""
     if logger is None:
         return
     for handler in logger.handlers[:]:
-        if isinstance(handler, logging.FileHandler):
+        if getattr(handler, "_moim_file_handler", False):
             logger.removeHandler(handler)
             handler.close()
 
 
+def _init_log_dir(config_path):
+    """init 의 로그 폴더. 설정 파일을 만들기 전이므로 그 경로의 설정(없으면 기본값 logs)을 설정 파일 폴더 기준으로 쓴다.
+    설정 파일을 만들 폴더가 없으면 None(로그 폴더를 만들면서 없는 폴더까지 생기지 않게)."""
+    if not os.path.isdir(os.path.dirname(os.path.abspath(config_path))):
+        return None
+    try:
+        return cfgmod.load(config_path).get("log_dir")
+    except (ValueError, OSError):   # 이미 있는 설정 파일이 깨졌으면 기본값으로
+        base = os.path.dirname(os.path.abspath(config_path))
+        return os.path.join(base, cfgmod.DEFAULT["log_dir"])
+
+
 def main(argv=None, out=print):
     args = build_parser().parse_args(argv)
+    name = _command_name(args)
     logger = None
     try:
         if args.group == "init":
+            logger = _open_logger(_init_log_dir(args.config))
             # 설정 파일만 만든다. 자료 파일은 처음 저장할 때 Store.save() 가 만든다.
             try:
                 cfgmod.save_default(args.config)
@@ -75,21 +90,27 @@ def main(argv=None, out=print):
                 folder = str(pathlib.Path(args.config).parent)
                 raise FileNotFoundError(f"설정 파일을 만들 폴더가 없습니다: {folder}") from None
             out(f"설정 파일을 만들었습니다: {args.config}")
-            return 0
-        cfg = cfgmod.load(args.config)
-        # 규격 7절 로그: 설정의 log_dir(설정 파일 폴더 기준)에 "명령 완료" 또는 "명령 오류: 이유"를 남긴다.
-        logger = _open_logger(cfg.get("log_dir"))
-        store = Store(cfg["data"]).load()
-        if run(args, cfg, store, out):
-            store.save()
+        else:
+            cfg = cfgmod.load(args.config)
+            # 규격 7절 로그: 설정의 log_dir(설정 파일 폴더 기준)에 "명령 완료" 또는 "명령 오류: 이유"를 남긴다.
+            logger = _open_logger(cfg.get("log_dir"))
+            store = Store(cfg["data"]).load()
+            if run(args, cfg, store, out):
+                store.save()
         if logger is not None:
-            logger.info(f"{_command_name(args)} 완료")
+            logger.info(f"{name} 완료")
     except (ValueError, FileNotFoundError, FileExistsError) as exc:
         reason = " ".join(str(exc).splitlines())
         out(f"오류: {reason}")
         if logger is not None:
-            logger.error(f"{_command_name(args)} 오류: {reason}")
+            logger.error(f"{name} 오류: {reason}")
         return 1
+    except Exception as exc:
+        # 예상하지 못한 오류(코드 결함)는 삼키지 않고 그대로 올리되(규격 7절 통합 실행), 로그에는 남긴다.
+        if logger is not None:
+            reason = " ".join(str(exc).splitlines())
+            logger.error(f"{name} 오류(예상하지 못한 오류): {type(exc).__name__}: {reason}")
+        raise
     finally:
         _close_logger(logger)
     return 0

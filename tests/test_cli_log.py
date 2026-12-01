@@ -1,12 +1,14 @@
 """통합 실행: 명령 결과와 오류를 날짜별 로그 파일에 남긴다(규격 7절 로그)."""
 
 import json
+import logging
 import os
 import re
 import shutil
 import tempfile
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 from moim.cli import main
 
@@ -70,9 +72,43 @@ class CLILogTests(unittest.TestCase):
         self.assertEqual(self.moim("member", "add", "김민수", "--joined", "2026-09-01"), 0)
         self.assertEqual(self.output, ["회원을 추가했습니다: 김민수 (가입일 2026-09-01)"])
 
-    def test_init_does_not_create_log(self):
+    def test_init_is_logged_in_default_log_dir(self):
+        # 규격 7절에 init 예외가 없으므로, 설정 파일 폴더 기준 기본 logs 에 남긴다
         self.assertEqual(self.moim("init"), 0)
+        self.assertEqual(self.moim("init"), 1)
+        self.assertEqual(self.log_lines(), ["init 완료", f"init 오류: 이미 있습니다: {self.config}"])
+
+    def test_init_uses_log_dir_of_existing_config(self):
+        self.write_config(log_dir="기록")
+        self.assertEqual(self.moim("init"), 1)
+        self.assertEqual(self.log_lines(os.path.join(self.dir, "기록")), [f"init 오류: 이미 있습니다: {self.config}"])
         self.assertFalse(os.path.exists(os.path.join(self.dir, "logs")))
+
+    def test_init_without_folder_does_not_create_it(self):
+        missing = os.path.join(self.dir, "없는폴더")
+        output = []
+        code = main(["--config", os.path.join(missing, "설정.json"), "init"], output.append)
+        self.assertEqual((code, output), (1, [f"오류: 설정 파일을 만들 폴더가 없습니다: {missing}"]))
+        self.assertFalse(os.path.exists(missing))
+
+    def test_unexpected_error_is_logged_and_raised(self):
+        # 예상하지 못한 오류는 삼키지 않고(규격 7절 통합 실행) 로그에만 남긴다
+        with patch("moim.cli.run", side_effect=TypeError("예상 밖 오류")):
+            with self.assertRaisesRegex(TypeError, "예상 밖 오류"):
+                self.moim("member", "list")
+        self.assertEqual(self.output, [])
+        self.assertEqual(self.log_lines(), ["member list 오류(예상하지 못한 오류): TypeError: 예상 밖 오류"])
+
+    def test_other_file_handlers_are_left_open(self):
+        # get_logger 가 붙인 핸들러만 닫는다
+        other = logging.FileHandler(os.path.join(self.dir, "다른.log"), encoding="utf-8")
+        logger = logging.getLogger("moim")
+        logger.addHandler(other)
+        self.addCleanup(other.close)
+        self.addCleanup(logger.removeHandler, other)
+        self.assertEqual(self.moim("member", "list"), 0)
+        self.assertIn(other, logger.handlers)
+        self.assertIsNotNone(other.stream)
 
 
 if __name__ == "__main__":
